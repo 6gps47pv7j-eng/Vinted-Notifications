@@ -297,7 +297,12 @@ def process_items(queue):
 
     # for each keyword we parse data
     for query in all_queries:
-        all_items = vinted.items.search(query[1], nbr_items=items_per_query)
+        # Une recherche en erreur ne doit pas bloquer les autres
+        try:
+            all_items = vinted.items.search(query[1], nbr_items=items_per_query)
+        except Exception as e:
+            logger.error(f"Recherche en échec pour {query[1]} : {e}")
+            continue
         # Filter to only include new items. This should reduce the amount of db calls.
         data = [item for item in all_items if item.is_new_item()]
         queue.put((data, query[0]))

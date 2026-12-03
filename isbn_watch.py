@@ -256,7 +256,7 @@ def add_watch(raw_isbn, max_price, title=None):
     if not isbn:
         return f"ISBN invalide : {raw_isbn}", False
     try:
-        max_price = float(str(max_price).replace(",", "."))
+        max_price = float(str(max_price).replace(",", ".").replace("€", "").replace("eur", "").strip())
     except ValueError:
         return f"Prix invalide : {max_price}", False
 
