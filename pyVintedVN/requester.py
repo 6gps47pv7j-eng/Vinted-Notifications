@@ -56,6 +56,7 @@ class Requester:
         }
         self.VINTED_AUTH_URL = "https://www.vinted.fr/"
         self.MAX_RETRIES = 3
+        self.TIMEOUT = 20  # secondes : évite que le bot reste bloqué si Vinted ne répond pas
         self.session = requests.Session()
         self.session.headers.update(self.HEADER)
         self.debug = debug
@@ -121,7 +122,7 @@ class Requester:
         new_session = False
         while tried < self.MAX_RETRIES:
             tried += 1
-            with self.session.get(url, params=params) as response:
+            with self.session.get(url, params=params, timeout=self.TIMEOUT) as response:
                 if response.status_code in (401, 404) and tried < self.MAX_RETRIES:
                     print(f"Cookies invalid, retrying {tried}/{self.MAX_RETRIES}")
                     if self.debug:
@@ -187,21 +188,32 @@ class Requester:
 
     def set_cookies(self):
         """
-        Reset and fetch new cookies for authentication.
-
-        Clears the current session cookies and makes a HEAD request to
-        the Vinted authentication URL to get new cookies.
+        Récupère un cookie d'accès anonyme (access_token_web) en ouvrant une vraie
+        page Vinted, comme le ferait un navigateur. Sans ce cookie, l'API renvoie 401.
         """
-        self.session.cookies.clear_session_cookies()
-        try:
-            self.session.head(self.VINTED_AUTH_URL)
-            if self.debug:
-                logger.debug("Cookies set!")
-        except Exception:
-            if self.debug:
-                logger.error(
-                    "There was an error fetching cookies for vinted", exc_info=True
+        self.session.cookies.clear()
+        html_headers = {
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+            "Upgrade-Insecure-Requests": "1",
+        }
+        for path in ("", "catalog"):
+            try:
+                r = self.session.get(
+                    self.VINTED_AUTH_URL + path,
+                    headers=html_headers,
+                    timeout=self.TIMEOUT,
                 )
+                has_token = "access_token_web" in self.session.cookies.get_dict()
+                logger.info(
+                    f"Cookies Vinted: GET {self.VINTED_AUTH_URL + path} -> HTTP {r.status_code}, "
+                    f"access_token_web={'OK' if has_token else 'ABSENT'}"
+                )
+                if has_token:
+                    return True
+            except Exception as e:
+                logger.error(f"Cookies Vinted: erreur sur {self.VINTED_AUTH_URL + path}: {e}")
+        return False
 
     def update_cookies(self, cookies: dict):
         """
