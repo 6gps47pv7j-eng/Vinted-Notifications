@@ -60,6 +60,12 @@ class Items:
         try:
             # Make the request to the Vinted API
             response = requester.get(url=api_url, params=params)
+            if response.status_code == 404:
+                # Ancienne adresse d'API introuvable : on essaie la nouvelle adresse web
+                alt_url = f"https://{locale}/web/api/core/catalog/items"
+                alt = requester.get(url=alt_url, params=params)
+                if alt.status_code == 200:
+                    response = alt
             response.raise_for_status()
 
             # Parse the response
