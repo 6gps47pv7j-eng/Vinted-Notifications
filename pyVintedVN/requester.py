@@ -78,9 +78,9 @@ class Requester:
             # Grabs a user agent from the database
             **(default_headers or {}),
             "User-Agent": MODERN_UA,
-            "Host": "www.vinted.fr",
         }
         self.VINTED_AUTH_URL = "https://www.vinted.fr/"
+        self.locale = "www.vinted.fr"
         self.MAX_RETRIES = 3
         self.TIMEOUT = 20  # secondes : évite que le bot reste bloqué si Vinted ne répond pas
         self.session = new_session()
@@ -95,17 +95,47 @@ class Requester:
     def set_locale(self, locale):
         """
         Change de domaine Vinted (www.vinted.fr, www.vinted.be...).
-        Le User-Agent reste le même ; les cookies sont réinitialisés seulement
-        si le domaine change (le jeton d'accès est propre à chaque domaine).
+        Les cookies sont réinitialisés seulement si le domaine change.
         """
         new_url = f"https://{locale}/"
         if new_url != self.VINTED_AUTH_URL:
             self.session.cookies.clear()
+        self.locale = locale
         self.VINTED_AUTH_URL = new_url
-        self.HEADER["Host"] = f"{locale}"
+        self.HEADER.pop("Host", None)  # le Host dépend de l'URL (www. ou api.)
         self.HEADER["User-Agent"] = MODERN_UA
         if cffi_requests is None:
             self.session.headers.update(self.HEADER)
+            self.session.headers.pop("Host", None)
+
+    def get_api_host(self):
+        """'www.vinted.fr' -> 'api.vinted.fr'"""
+        locale = getattr(self, "locale", "www.vinted.fr")
+        if locale.startswith("www."):
+            locale = locale[4:]
+        return f"api.{locale}"
+
+    def _cookie(self, name):
+        try:
+            return dict(self.session.cookies).get(name)
+        except Exception:
+            return None
+
+    def _api_headers(self):
+        """En-têtes exigés par api.vinted.<tld>/svc-catalogue : jeton Bearer + anon_id."""
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+            "Referer": self.VINTED_AUTH_URL,
+            "Origin": self.VINTED_AUTH_URL.rstrip("/"),
+        }
+        token = self._cookie("access_token_web")
+        anon_id = self._cookie("anon_id")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if anon_id:
+            headers["x-anon-id"] = anon_id
+        return headers
 
     def get(self, url, params=None):
         """
@@ -134,13 +164,10 @@ class Requester:
         new_session = False
         while tried < self.MAX_RETRIES:
             tried += 1
-            req_headers = None
-            if "/api/" in url:
-                req_headers = {
-                    "Accept": "application/json, text/plain, */*",
-                    "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
-                    "Referer": self.VINTED_AUTH_URL + "catalog",
-                }
+            is_api = "/svc-catalogue/" in url or "//api." in url
+            if is_api and not self._cookie("access_token_web"):
+                self.set_cookies()
+            req_headers = self._api_headers() if is_api else None
             response = self.session.get(url, params=params, headers=req_headers, timeout=self.TIMEOUT)
             if True:
                 if response.status_code != 200:
@@ -149,7 +176,7 @@ class Requester:
                         f"pour {url.split('?')[0]} — cookies: {cookie_names(self.session)} — "
                         f"réponse: {response.text[:200]!r}"
                     )
-                if response.status_code in (401, 404) and tried < self.MAX_RETRIES:
+                if response.status_code in (401, 403) and tried < self.MAX_RETRIES:
                     print(f"Cookies invalid, retrying {tried}/{self.MAX_RETRIES}")
                     if self.debug:
                         logger.debug(
