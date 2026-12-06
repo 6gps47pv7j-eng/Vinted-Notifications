@@ -52,29 +52,18 @@ class Items:
         # Vinted refuse désormais les paramètres vides (ex. "currency=") : on les retire
         params = {k: v for k, v in params.items() if v not in ("", None)}
 
-        # Construct the API URL
-        api_url = (
-            f"https://{locale}{Urls.VINTED_API_URL}/{Urls.VINTED_PRODUCTS_ENDPOINT}"
-        )
+        # Nouvelle adresse du catalogue (septembre 2026) : api.vinted.<tld>/svc-catalogue/items
+        api_url = f"https://{requester.get_api_host()}{Urls.VINTED_API_URL}/{Urls.VINTED_PRODUCTS_ENDPOINT}"
 
         try:
-            # Make the request to the Vinted API
             response = requester.get(url=api_url, params=params)
-            if response.status_code == 404:
-                # Ancienne adresse d'API introuvable : on essaie la nouvelle adresse web
-                alt_url = f"https://{locale}/web/api/core/catalog/items"
-                alt = requester.get(url=alt_url, params=params)
-                if alt.status_code == 200:
-                    response = alt
             response.raise_for_status()
 
-            # Parse the response
             items = response.json()
             items = items["items"]
 
-            # Return either Item objects or raw JSON data
             if not json:
-                return [Item(_item) for _item in items]
+                return [Item(_item, locale) for _item in items]
             else:
                 return items
 
@@ -104,7 +93,7 @@ class Items:
             "search_text": "+".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "search_text"])
             ),
-            "video_game_platform_ids": ",".join(
+            "attribute_ids[video_game_platform]": ",".join(
                 map(
                     str,
                     [
@@ -114,22 +103,22 @@ class Items:
                     ],
                 )
             ),
-            "catalog_ids": ",".join(
+            "attribute_ids[catalog]": ",".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "catalog[]"])
             ),
-            "color_ids": ",".join(
+            "attribute_ids[color]": ",".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "color_ids[]"])
             ),
-            "brand_ids": ",".join(
+            "attribute_ids[brand]": ",".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "brand_ids[]"])
             ),
-            "size_ids": ",".join(
+            "attribute_ids[size]": ",".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "size_ids[]"])
             ),
-            "material_ids": ",".join(
+            "attribute_ids[material]": ",".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "material_ids[]"])
             ),
-            "status_ids": ",".join(
+            "attribute_ids[status]": ",".join(
                 map(str, [tpl[1] for tpl in queries if tpl[0] == "status_ids[]"])
             ),
             "country_ids": ",".join(

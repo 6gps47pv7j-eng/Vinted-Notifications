@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timezone
 
 
@@ -22,36 +23,52 @@ class Item:
         raw_timestamp (int): The raw timestamp value from the API.
     """
 
-    def __init__(self, data):
+    def __init__(self, data, locale=None):
         """
-        Initialize an Item with data from the Vinted API.
-
-        Args:
-            data (dict): The item data from the Vinted API.
+        Initialise un Item à partir des données de l'API svc-catalogue (sept. 2026).
+        La marque et la taille sont désormais dans le bloc "item_box", l'URL est
+        relative, et la date de mise en ligne n'est plus fournie.
         """
         self.raw_data = data
         self.id = data["id"]
         self.title = data["title"]
-        self.brand_title = data["brand_title"]
-        try:
-            self.size_title = data["size_title"]
-        except KeyError:
-            # If size_title is not available, set it to None
-            self.size_title = None
-        self.currency = data["price"]["currency_code"]
-        self.price = data["price"]["amount"]
-        self.photo = data["photo"]["url"]
-        self.url = data["url"]
-        # We keep everything before the "items"
+
+        item_box = data.get("item_box") or {}
+        first_line = item_box.get("first_line")
+        self.brand_title = data.get("brand_title") or (
+            first_line if first_line and first_line != self.title else None
+        )
+        size = data.get("size_title")
+        if not size:
+            second_line = item_box.get("second_line") or ""
+            size = second_line.split(" · ")[0] if " · " in second_line else None
+        self.size_title = size
+
+        price = data.get("price") or {}
+        if isinstance(price, dict):
+            self.currency = price.get("currency_code", "EUR")
+            self.price = price.get("amount")
+        else:
+            self.currency = data.get("currency", "EUR")
+            self.price = price
+        self.photo = (data.get("photo") or {}).get("url")
+
+        url = data.get("url") or f"/items/{data['id']}"
+        if url.startswith("/") and locale:
+            url = f"https://{locale}{url}"
+        self.url = url
         self.buy_url = (
-            data["url"].split("items")[0]
+            self.url.split("items")[0]
             + "transaction/buy/new?source_screen=item&transaction%5Bitem_id%5D="
             + str(data["id"])
         )
-        self.created_at_ts = datetime.fromtimestamp(
-            data["photo"]["high_resolution"]["timestamp"], tz=timezone.utc
-        )
-        self.raw_timestamp = data["photo"]["high_resolution"]["timestamp"]
+
+        # Plus de date de mise en ligne : on utilise une vraie date si elle existe,
+        # sinon l'heure où le bot voit l'annonce (le doublon est évité grâce à l'id).
+        real_ts = ((data.get("photo") or {}).get("high_resolution") or {}).get("timestamp")
+        self.has_real_timestamp = real_ts is not None
+        self.raw_timestamp = real_ts if real_ts is not None else int(time.time())
+        self.created_at_ts = datetime.fromtimestamp(self.raw_timestamp, tz=timezone.utc)
 
     def __eq__(self, other):
         """
@@ -95,6 +112,8 @@ class Item:
         Returns:
             bool: True if the item is new, False otherwise.
         """
+        if not self.has_real_timestamp:
+            return True
         delta = datetime.now(timezone.utc) - self.created_at_ts
         return delta.total_seconds() < minutes * 60
 
