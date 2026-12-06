@@ -49,6 +49,8 @@ class Items:
 
         # Parse the URL to get the API parameters
         params = self.parse_url(url, nbr_items, page, time)
+        # Vinted refuse désormais les paramètres vides (ex. "currency=") : on les retire
+        params = {k: v for k, v in params.items() if v not in ("", None)}
 
         # Construct the API URL
         api_url = (
