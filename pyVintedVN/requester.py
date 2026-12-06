@@ -15,6 +15,12 @@ from logger import get_logger
 logger = get_logger(__name__)
 
 
+MODERN_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+)
+
+
 class Requester:
     """
     A class for handling HTTP requests to Vinted.
@@ -50,8 +56,8 @@ class Requester:
 
         self.HEADER = {
             # Grabs a user agent from the database
-            "User-Agent": random.choice(user_agents) if user_agents else "Mozilla/5.0",
             **(default_headers or {}),
+            "User-Agent": MODERN_UA,
             "Host": "www.vinted.fr",
         }
         self.VINTED_AUTH_URL = "https://www.vinted.fr/"
@@ -66,34 +72,17 @@ class Requester:
 
     def set_locale(self, locale):
         """
-        Set the locale of the requester.
-
-        Updates the authentication URL and headers to use the specified locale.
-
-        Args:
-            locale (str): The locale domain to use (e.g., 'www.vinted.fr', 'www.vinted.de')
+        Change de domaine Vinted (www.vinted.fr, www.vinted.be...).
+        Le User-Agent reste le même ; les cookies sont réinitialisés seulement
+        si le domaine change (le jeton d'accès est propre à chaque domaine).
         """
-        self.VINTED_AUTH_URL = f"https://{locale}/"
-        # Get user agents and default headers from the database
-        user_agents_json = db.get_parameter("user_agents")
-        default_headers_json = db.get_parameter("default_headers")
-
-        # Parse JSON strings
-        user_agents = json.loads(user_agents_json) if user_agents_json else []
-        default_headers = (
-            json.loads(default_headers_json) if default_headers_json else {}
-        )
-
-        self.HEADER = {
-            "User-Agent": random.choice(user_agents) if user_agents else "Mozilla/5.0",
-            **(default_headers or {}),
-            "Host": f"{locale}",
-        }
+        new_url = f"https://{locale}/"
+        if new_url != self.VINTED_AUTH_URL:
+            self.session.cookies.clear()
+        self.VINTED_AUTH_URL = new_url
+        self.HEADER["Host"] = f"{locale}"
+        self.HEADER["User-Agent"] = MODERN_UA
         self.session.headers.update(self.HEADER)
-        if self.debug:
-            logger.debug(
-                f"Locale set to {locale} with User-Agent: {self.HEADER['User-Agent']}"
-            )
 
     def get(self, url, params=None):
         """
@@ -122,7 +111,20 @@ class Requester:
         new_session = False
         while tried < self.MAX_RETRIES:
             tried += 1
-            with self.session.get(url, params=params, timeout=self.TIMEOUT) as response:
+            req_headers = None
+            if "/api/" in url:
+                req_headers = {
+                    "Accept": "application/json, text/plain, */*",
+                    "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+                    "Referer": self.VINTED_AUTH_URL + "catalog",
+                }
+            with self.session.get(url, params=params, headers=req_headers, timeout=self.TIMEOUT) as response:
+                if response.status_code != 200:
+                    logger.warning(
+                        f"Vinted a répondu HTTP {response.status_code} (essai {tried}/{self.MAX_RETRIES}) "
+                        f"pour {url.split('?')[0]} — cookies: {sorted(self.session.cookies.get_dict().keys())} — "
+                        f"réponse: {response.text[:200]!r}"
+                    )
                 if response.status_code in (401, 404) and tried < self.MAX_RETRIES:
                     print(f"Cookies invalid, retrying {tried}/{self.MAX_RETRIES}")
                     if self.debug:
