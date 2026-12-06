@@ -7,6 +7,26 @@ import random
 import requests
 from requests.exceptions import HTTPError
 
+# curl_cffi imite l'empreinte réseau (TLS) d'un vrai Chrome : Vinted/Cloudflare
+# refusent souvent les requêtes de la librairie "requests" classique.
+try:
+    from curl_cffi import requests as cffi_requests
+except Exception:  # librairie absente -> on retombe sur requests
+    cffi_requests = None
+
+
+def new_session():
+    if cffi_requests is not None:
+        return cffi_requests.Session(impersonate="chrome")
+    return requests.Session()
+
+
+def cookie_names(session):
+    try:
+        return sorted(dict(session.cookies).keys())
+    except Exception:
+        return []
+
 # Add the parent directory to sys.path to import logger
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from logger import get_logger
@@ -63,8 +83,10 @@ class Requester:
         self.VINTED_AUTH_URL = "https://www.vinted.fr/"
         self.MAX_RETRIES = 3
         self.TIMEOUT = 20  # secondes : évite que le bot reste bloqué si Vinted ne répond pas
-        self.session = requests.Session()
-        self.session.headers.update(self.HEADER)
+        self.session = new_session()
+        if cffi_requests is None:
+            self.session.headers.update(self.HEADER)
+        logger.info(f"Client HTTP Vinted : {'curl_cffi (Chrome)' if cffi_requests else 'requests'}")
         self.debug = debug
 
         if self.debug:
@@ -82,7 +104,8 @@ class Requester:
         self.VINTED_AUTH_URL = new_url
         self.HEADER["Host"] = f"{locale}"
         self.HEADER["User-Agent"] = MODERN_UA
-        self.session.headers.update(self.HEADER)
+        if cffi_requests is None:
+            self.session.headers.update(self.HEADER)
 
     def get(self, url, params=None):
         """
@@ -118,11 +141,12 @@ class Requester:
                     "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
                     "Referer": self.VINTED_AUTH_URL + "catalog",
                 }
-            with self.session.get(url, params=params, headers=req_headers, timeout=self.TIMEOUT) as response:
+            response = self.session.get(url, params=params, headers=req_headers, timeout=self.TIMEOUT)
+            if True:
                 if response.status_code != 200:
                     logger.warning(
                         f"Vinted a répondu HTTP {response.status_code} (essai {tried}/{self.MAX_RETRIES}) "
-                        f"pour {url.split('?')[0]} — cookies: {sorted(self.session.cookies.get_dict().keys())} — "
+                        f"pour {url.split('?')[0]} — cookies: {cookie_names(self.session)} — "
                         f"réponse: {response.text[:200]!r}"
                     )
                 if response.status_code in (401, 404) and tried < self.MAX_RETRIES:
@@ -148,8 +172,9 @@ class Requester:
                         )
 
                         new_session = True
-                        self.session = requests.Session()
-                        self.session.headers.update(self.HEADER)
+                        self.session = new_session()
+                        if cffi_requests is None:
+                            self.session.headers.update(self.HEADER)
                         # proxy
                         proxy_configured = proxies.configure_proxy(self.session)
                         if self.debug:
@@ -206,7 +231,7 @@ class Requester:
                     headers=html_headers,
                     timeout=self.TIMEOUT,
                 )
-                has_token = "access_token_web" in self.session.cookies.get_dict()
+                has_token = "access_token_web" in cookie_names(self.session)
                 logger.info(
                     f"Cookies Vinted: GET {self.VINTED_AUTH_URL + path} -> HTTP {r.status_code}, "
                     f"access_token_web={'OK' if has_token else 'ABSENT'}"
